@@ -150,7 +150,7 @@ These results measure recognition of appropriate decisions in a guided theoretic
 
 | Milestone | Target |
 |---|---|
-| SESSION 07 / retention review | November 28, if available; otherwise resume November 30, 2026 |
+| SESSION 07 / retention review and lesson 0.15 | December 1, 2026 |
 | M0 — Infrastructure and Vagrant | Through December 5, 2026 |
 | M1 — IAM fundamentals | December 7–19, 2026 |
 | M2 — Active Directory | December 21, 2026 – January 16, 2027 |
@@ -159,7 +159,9 @@ These results measure recognition of appropriate decisions in a guided theoretic
 | M5 — Governance and auditing | March 1–13, 2027 |
 | M6 — IAM operations and career preparation | March 15–20, 2027 |
 
-November 29 is reserved for rest. Sundays, Christmas Day and New Year's Day remain free. The revised target completion date is March 20, 2027, subject to lab availability and demonstrated mastery. All roadmap dates are planning targets, not completed milestones. The last validated technical checkpoint remains November 24, 2026.
+**2026-11-29 — Schedule adjustment:** Study resumes on December 1, 2026, following a planned break from November 28 through November 30. SESSION 07 will begin with targeted retention review and, if prerequisites and time permit, lesson 0.15 (base VM preparation). The immediate provisional targets are Vagrant box packaging and testing on December 2, CLIENT01 preparation on December 3, isolated network configuration on December 4, and M0 documentation and assessment on December 5. Practical activities remain subject to prerequisite validation; no new assessment scores or technical milestones have been recorded.
+
+ Sundays, Christmas Day and New Year's Day remain free. The revised target completion date is March 20, 2027, subject to lab availability and demonstrated mastery. All roadmap dates are planning targets, not completed milestones. The last validated technical checkpoint remains November 24, 2026.
 
 The box must remain private: a disk image may contain local credential material. No credentials or raw disk images are included in this documentation.
 
