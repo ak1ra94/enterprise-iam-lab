@@ -1,178 +1,111 @@
-
 # Enterprise Active Directory & IAM Lab
 
-**Status:** Base VM preparation assessed; Vagrant deployment pending (2026-11-24)
+Laboratório corporativo isolado desenvolvido para prática operacional de **Identity and Access Management (IAM)**, administração de **Active Directory Domain Services (AD DS)**, controle de acesso baseado em papéis (**RBAC**), segurança de identidades e troubleshooting.
 
-## Overview
+> **Status do Projeto:** Em construção — **Fase M0 (Infraestrutura Base)** concluída e validada em `02/12/2026`.
 
-A hands-on laboratory focused on Identity & Access Management (IAM), Windows Server administration, Active Directory and enterprise access control.
+---
 
-The project aims to simulate common identity administration scenarios in a controlled corporate environment.
+## Objetivo de Negócio
 
-All implementations, configurations and troubleshooting procedures will be documented as they are completed and validated.
+Simular um ambiente corporativo controlado para aplicar, documentar e validar rotinas reais de **IAM Operations**, incluindo:
 
-## Objectives
+- Provisionamento seguro de infraestrutura isolada para testes de identidade.
+- Estruturação de domínio Active Directory (`corp.lab`), Unidades Organizacionais (OUs) e grupos de segurança (modelo AGDLP).
+- Gestão do ciclo de vida de identidades (**Joiner, Mover, Leaver — JML**).
+- Controle de acesso a recursos (NTFS/SMB), delegação administrativa, GPOs e auditoria de eventos.
 
-- Deploy a Windows Server environment
-- Configure an Active Directory domain
-- Manage users, groups and organizational units
-- Implement role-based access control (RBAC)
-- Configure NTFS and shared folder permissions
-- Simulate identity lifecycle processes
-- Investigate authentication and authorization issues
-- Automate administrative tasks using PowerShell
-- Document security controls and audit procedures
+---
 
-## Technologies
+## Arquitetura do Laboratório
 
-- Windows Server 2025
-- Windows 11
-- Active Directory Domain Services
-- PowerShell
-- Oracle VirtualBox
-- HashiCorp Vagrant
-- Git and GitHub
+O ambiente opera em uma rede interna isolada no VirtualBox (**`iam-corp-net` — `10.10.10.0/24`**), garantindo que todo o tráfego de autenticação e domínio permaneça segregado da rede externa e da internet.
 
-Some technologies are planned for later stages and have not yet been implemented.
+| Hostname | Sistema Operacional | Função | IP (Rede Isolada) | DNS | Gerenciamento | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`DC01`** | Windows Server 2025 Standard Eval | Controlador de Domínio *(AD DS planejado)* | `10.10.10.10/24` | `10.10.10.10` *(planejado)* | Vagrant + WinRM (NAT local) | Infra base validada |
+| **`CLIENT01`** | Windows 11 Enterprise Eval (64-bit) | Estação corporativa cliente | `10.10.10.20/24` | `10.10.10.10` | VirtualBox (snapshot limpo) | Infra base validada |
 
-## Planned Architecture
+### Decisões de Arquitetura e Segurança
 
-| Component | Configuration |
-|---|---|
-| Host | Windows 11 |
-| Hypervisor | VirtualBox |
-| Automation | Vagrant |
-| DC01 | Windows Server 2025 |
-| CLIENT01 | Windows 11 Enterprise |
-| Internal Network | 10.10.10.0/24 |
-| DC01 IP | 10.10.10.10 |
-| CLIENT01 IP | 10.10.10.20 |
-| Domain | corp.lab (provisional) |
+- **Isolamento de rede:** O `DC01` utiliza dois adaptadores — NAT (exclusivo para gerenciamento local via WinRM pelo Vagrant) e Rede Interna (`virtualbox__intnet: "iam-corp-net"`). O `CLIENT01` opera apenas na rede interna isolada.
+- **Higiene de segredos:** Nenhuma senha, token ou credencial é armazenada no `Vagrantfile` ou no repositório. A autenticação WinRM consome exclusivamente a variável de ambiente temporária `IAM_WINRM_PASSWORD`, carregada via `SecureString` em memória e removida ao fim de cada sessão.
+- **WinRM seguro:** Transporte configurado com `:negotiate` e `basic_auth_only = false`.
+- **Proteção por snapshots:** A VM-base (`IAM-WS2025-BASE`) está protegida com o snapshot `pre-packaging-clean` e a estação `IAM-CLIENT01` com o snapshot `clean-pre-domain` antes do ingresso no domínio.
+- **Controle de versionamento:** `.gitignore` configurado para bloquear `.vagrant/`, arquivos `.box`, imagens de disco virtual (`.vdi`, `.vmdk`, `.ova`), logs e arquivos de segredos.
 
-The internal network and domain have not yet been configured.
+---
 
-## Implementation Progress
+## Tecnologias Utilizadas
 
-### Completed
+- **Virtualização:** Oracle VirtualBox `7.2.22`
+- **Infraestrutura como Código (Lab):** HashiCorp Vagrant `2.4.9` (box privada local `iam/windows-server-2025-base`)
+- **Sistemas Operacionais:** Windows Server 2025 Standard Evaluation & Windows 11 Enterprise Evaluation
+- **Automação e Gerenciamento Remoto:** PowerShell & WinRM (`:negotiate`)
+- **Versionamento:** Git CLI & GitHub
 
-- [x] Host environment assessment
-- [x] VirtualBox installation and validation
-- [x] Vagrant installation and validation
-- [x] Laboratory directory structure
-- [x] Windows Server 2025 installation
-- [x] Initial VM hardware and network verification
-- [x] Initial Vagrantfile syntax validation
+---
 
-- [x] WinRM service, listener and authentication diagnostics (2026-11-23)
-- [x] Local-only NAT forwarding for WinRM remote management
-- [x] Host-to-guest authenticated Negotiate and PowerShell execution
-- [x] VirtualBox Guest Additions service running
-- [x] Guest Additions version verified against host (2026-11-24)
-- [x] Administrator password rotation reported and current credential tested via WinRM
-- [x] WinRM communicator configuration validated with a temporary environment variable
-- [x] NAT forwarding persistence and authenticated execution verified after a full shutdown/start cycle
-- [x] Standalone server, installed roles, local accounts and administrator membership inventoried
-- [x] Host and guest storage capacity assessed
+## Como Subir o `DC01` com Segurança (Host Windows)
 
-### Pending
+1. Carregue a senha do `Administrator` do `DC01` na sessão atual do PowerShell (sem exibir em texto puro):
 
-- [ ] Evaluate Windows image generalization and per-machine credential rotation before packaging
-- [ ] Verify shared folders and Vagrant communicator end-to-end
-- [ ] Vagrant base box creation
-- [ ] First successful Vagrant deployment
-- [ ] DC01 deployment
-- [ ] CLIENT01 deployment
-- [ ] Isolated laboratory network
-- [ ] Active Directory installation
-- [ ] User and group management
-- [ ] Access control implementation
-- [ ] PowerShell automation
-- [ ] Authentication troubleshooting
-- [ ] Access auditing
+```powershell
+$sec = Read-Host "Digite a senha do Administrator do DC01" -AsSecureString
+$env:IAM_WINRM_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+Remove-Variable sec
+```
 
-## Security Considerations
+2. Valide e inicialize a máquina virtual:
 
-- All activities are restricted to personal lab systems.
-- No production credentials or sensitive data will be published.
-- Domain controllers will not be directly exposed to the internet.
-- Security configurations will be documented and validated.
-- Planned activities will not be represented as completed work.
+```powershell
+vagrant validate
+vagrant up
+```
 
-## Documentation
+3. Ao encerrar a sessão, desligue a VM e limpe a variável de ambiente:
 
-- [WinRM setup and validation](docs/winrm-setup.md): real results from the November 23, 2026 lab
-- [Architecture](docs/architecture.md): confirmed management path and separately marked future AD topology
-- [WinRM demo script](scripts/demo-winrm.ps1): credential-prompted, sanitized remote verification
-- [Git ignore rules](.gitignore): excludes local VM artifacts and common secret files
+```powershell
+vagrant halt
+Remove-Item Env:IAM_WINRM_PASSWORD -ErrorAction SilentlyContinue
+Test-Path Env:IAM_WINRM_PASSWORD # Esperado: False
+```
 
-**Validated milestone (2026-11-23):** Windows 11 host successfully authenticated to the Windows Server 2025 evaluation guest through a loopback-only VirtualBox NAT forwarding rule and executed remote PowerShell commands via WinRM/Negotiate. This is a host-to-guest infrastructure milestone, not proof of a deployed Active Directory domain or Vagrant-managed VM.
+---
 
-**Validated milestone (2026-11-24):** Guest Additions matched the installed VirtualBox version. A failed executable-path lookup was resolved through service and command discovery. Vagrant configuration validation initially failed because the password environment variable was absent; validation succeeded after temporary credential injection. The NAT forwarding rule persisted across a full shutdown/start cycle, and TCP, WS-Man and authenticated PowerShell execution succeeded again. The guest remains a standalone server without AD DS installed; only the built-in Administrator was listed as a direct member of the local Administrators group. Image generalization, packaging and actual Vagrant-managed authentication remain pending.
+## Testes e Evidências Reais (M0)
 
-## Learning and Validation Log
+- **Provisionamento via Vagrant + WinRM:** `vagrant up` a partir da box local `iam/windows-server-2025-base`, com alteração automática de hostname para `DC01` e autenticação validada via `vagrant winrm -c "hostname; whoami"` (`dc01\administrator`).
+- **Aplicação de IP fixo no `DC01`:** Confirmado `10.10.10.10/24` na interface privada via `Get-NetIPAddress` sobre WinRM.
+- **Conectividade ponta a ponta na rede isolada (`iam-corp-net`):** Validada a partir do `CLIENT01` (`10.10.10.20`) até o `DC01` (`10.10.10.10`) na porta WinRM (`5985`):
 
-**2026-11-25 — Foundational knowledge review (theory only)**
+```text
+ComputerName     : 10.10.10.10
+RemoteAddress    : 10.10.10.10
+RemotePort       : 5985
+InterfaceAlias   : Ethernet
+SourceAddress    : 10.10.10.20
+TcpTestSucceeded : True
+```
 
-- Reviewed virtualization, Guest Additions, Vagrant, WinRM, NAT, credential handling and layered troubleshooting.
-- Reinforced authentication versus authorization, Kerberos, LDAP, identity lifecycle management, domain membership versus network profile, and well-known Windows security identifiers (SIDs).
-- Completed a 20-question self-assessment with 18 correct answers (90%), followed by a targeted six-question corrective assessment with six correct answers (100%).
-- No infrastructure changes were made during this session. The last validated technical milestone remains 2026-11-24. Image preparation, box packaging and the first Vagrant-managed deployment remain pending.
+---
 
-**2026-11-26 — SESSION 06: IAM operations and access risk assessment (theory only)**
+## Troubleshooting Documentado
 
-Completed a guided, multiple-choice corporate simulation in a fictional financial services environment. No production systems, real identities, lab configurations or security incidents were involved.
+| Problema Encontrado | Causa Raiz | Solução Aplicada |
+| :--- | :--- | :--- |
+| `vagrant validate` retornou `winrm.password cannot be nil` | Variável `IAM_WINRM_PASSWORD` removida por política de higiene de segredos ao encerrar a sessão anterior. | Carregamento temporário em memória com `Read-Host -AsSecureString` antes da validação. |
+| Tela preta no boot inicial do `IAM-CLIENT01` | Configuração padrão de vídeo / Aceleração 3D e perda da janela de captura do prompt UEFI de boot da ISO. | Ajuste da memória de vídeo para 128 MB (`VBoxSVGA`), desativação da Aceleração 3D e captura imediata do boot óptico. |
+| Área de transferência indisponível no `CLIENT01` | VirtualBox Guest Additions ainda não instalado e compartilhamento desativado por padrão. | Ativação da Área de Transferência Bidirecional e instalação do `VBoxWindowsAdditions`. |
+| `New-NetIPAddress` retornou `Instance MSFT_NetIPAddress already exists` | O IP `10.10.10.20/24` já estava atribuído manualmente à interface `Ethernet`. | Validação via `Get-NetIPAddress` confirmando `PrefixOrigin: Manual` ativo. |
 
-| Assessment | Correct answers | Score |
-|---|---:|---:|
-| Retention review | 3/3 | 100% |
-| IAM service desk scenarios | 15/15 | 100% |
-| Access risk assessment | 1/3 | 33.33% |
-| Mock technical interview | 4/5 | 80% |
-| **Total** | **23/26** | **88.46%** |
+---
 
-Five simulated tickets covered application authorization, mover lifecycle and segregation of duties (SoD), recurring account lockouts, privileged access management (PAM/JIT), and offboarding with residual access and service credential dependencies.
+## Limitações Atuais e Roadmap
 
-Additional study covered access certification, compensating controls, inherent and residual risk, session revocation, non-human identities, and emergency access governance.
-
-**Learning gaps identified:** risk-based prioritization, proportionate remediation of audit findings, and Active Directory permission architecture (OUs versus security groups, RBAC, AGDLP and ACLs).
-
-**Next steps:** targeted retention review followed by practical validation of AD group and permission concepts when the lab is available. Resume base image preparation, secure credential handling, box packaging and Vagrant deployment from the last validated technical checkpoint (2026-11-24).
-
-These results measure recognition of appropriate decisions in a guided theoretical assessment, not independent technical execution, actual ticket resolution or professional certification. No infrastructure changes were made.
-
-**2026-11-27 — Informal retention review and schedule revision**
-
-- Optional review material was provided on IAM fundamentals, JML, OUs versus security groups, AGDLP, risk prioritization, proportionate remediation and laboratory infrastructure.
-- No completed assessment or new score was reported. The cumulative recorded assessment remains 60/68 (88.24%).
-- SESSION 07 remains pending. No infrastructure changes or new practical validations were performed.
-
-### Revised learning roadmap (provisional)
-
-| Milestone | Target |
-|---|---|
-| SESSION 07 / retention review and lesson 0.15 | December 1, 2026 |
-| M0 — Infrastructure and Vagrant | Through December 5, 2026 |
-| M1 — IAM fundamentals | December 7–19, 2026 |
-| M2 — Active Directory | December 21, 2026 – January 16, 2027 |
-| M3 — PowerShell and automation | January 18 – February 6, 2027 |
-| M4 — Microsoft Entra ID | February 8–27, 2027 |
-| M5 — Governance and auditing | March 1–13, 2027 |
-| M6 — IAM operations and career preparation | March 15–20, 2027 |
-
-**2026-11-29 — Schedule adjustment:** Study resumes on December 1, 2026, following a planned break from November 28 through November 30. SESSION 07 will begin with targeted retention review and, if prerequisites and time permit, lesson 0.15 (base VM preparation). The immediate provisional targets are Vagrant box packaging and testing on December 2, CLIENT01 preparation on December 3, isolated network configuration on December 4, and M0 documentation and assessment on December 5. Practical activities remain subject to prerequisite validation; no new assessment scores or technical milestones have been recorded.
-
- Sundays, Christmas Day and New Year's Day remain free. The revised target completion date is March 20, 2027, subject to lab availability and demonstrated mastery. All roadmap dates are planning targets, not completed milestones. The last validated technical checkpoint remains November 24, 2026.
-
-The box must remain private: a disk image may contain local credential material. No credentials or raw disk images are included in this documentation.
-
-An optional redacted screenshot may be added under `evidence/` after review; none is included yet.
-
-## Author
-
-**Jimmy Santos**
-
-IT Support Technician | Cybersecurity Student
-
-Focused on Identity & Access Management
-
-[LinkedIn](https://www.linkedin.com/in/jimmydsantos/)
+- **Limitações:** A box do `DC01` foi empacotada sem Sysprep por se tratar de um único servidor Windows no lab inicial (Sysprep será adotado caso sejam adicionados múltiplos servidores membros no domínio). O Active Directory Domain Services (AD DS) ainda não foi instalado.
+- **Próximas etapas:**
+  - [x] **M0:** Provisionamento de infraestrutura base (`DC01` + `CLIENT01`), rede isolada `10.10.10.0/24` e versionamento seguro.
+  - [ ] **M2:** Promoção do `DC01` para o domínio `corp.lab`, criação de OUs, ~30 identidades fictícias, grupos RBAC/AGDLP e ingresso do `CLIENT01` no domínio.
+  - [ ] **M2:** Compartilhamentos NTFS/SMB, GPOs de segurança, delegação administrativa e auditoria de eventos.
+  - [ ] **M3:** Scripts PowerShell para automação do ciclo de vida JML (Joiner, Mover, Leaver).
