@@ -17,7 +17,7 @@ O ambiente opera em uma rede interna isolada (`iam-corp-net` — `10.10.10.0/24`
 - **Gerenciamento remoto seguro:** Comunicação WinRM configurada via NAT (`127.0.0.1:55985 -> 5985`) utilizando autenticação `:negotiate`, sem expor portas administrativas à rede externa.
 - **Higiene de segredos:** Credenciais injetadas apenas em tempo de execução via variável de ambiente local (`IAM_WINRM_PASSWORD`), removida após o uso e nunca versionada no código.
 - **Controle de versão seguro:** `.gitignore` configurado para bloquear arquivos `.vagrant/`, discos virtuais e potenciais segredos.
-- **Proteção de estado:** Snapshots de recuperação criados antes de alterações críticas (`pre-packaging-clean` na VM-base e `clean-pre-domain` no `CLIENT01`).
+- **Proteção de estado:** Snapshots de recuperação criados antes e após marcos críticos (`pre-packaging-clean` na VM-base, `clean-pre-domain` no `CLIENT01` e `post-dcpromo-clean` a frio no `DC01` para evitar risco de _USN rollback_ no `NTDS.dit`).
 
 ## Validações Concluídas (Módulo 0 — Infraestrutura Base)
 
@@ -33,19 +33,18 @@ O ambiente opera em uma rede interna isolada (`iam-corp-net` — `10.10.10.0/24`
 - [`docs/ad-deployment.md`](docs/ad-deployment.md) — Promoção do `DC01` para `corp.lab` com DNS integrado, validação de serviços/registros SRV (`_ldap`, `_kerberos`), snapshot a frio e registro de troubleshooting (`CBS.log`, `DISM`, `dcpromo.log`).
 - [`scripts/demo-winrm.ps1`](scripts/demo-winrm.ps1) — Script de validação da comunicação remota via Vagrant/WinRM.
 
-## Roadmap do Projeto
-
-- **M0 — Infraestrutura Base (Concluído):** VirtualBox, Vagrant, rede isolada `10.10.10.0/24`, higiene de segredos e versionamento Git.
-- **M1 — Fundamentos IAM e Ciclo de Vida (Próximo):** JML (Joiner, Mover, Leaver), RBAC, princípio do menor privilégio e governança de acessos.
-- **M2 — Active Directory e Domínio `corp.lab`:** Promoção do `DC01`, ingresso do `CLIENT01` no domínio, OUs, grupos (modelo AGDLP) e GPOs.
-- **M3 — Automação IAM com PowerShell:** Scripts de provisionamento, auditoria de contas e relatórios de acesso.
-- **M4 — Identidade Híbrida e Microsoft Entra ID:** Conceitos de sincronização, MFA, Acesso Condicional e governança em nuvem.
-
 ## Status do Projeto 1 — Active Directory (`corp.lab`)
 
 **Progresso atual:** Em andamento (Módulo M2 — Aula 2.1 concluída)
 
-- [x] **M0 — Infraestrutura Base:** Box Vagrant Windows Server 2025, rede interna isolada `iam-corp-net` (`10.10.10.0/24`), WinRM restrito a `127.0.0.1`, provisionamento do `CLIENT01` e versionamento seguro no GitHub.
-- [x] **M2 (Etapa 1) — Promoção do `DC01`:** Instalação do AD DS via `DISM`, promoção da floresta/domínio `corp.lab` (`CORP`) com DNS integrado, validação de `NTDS`/`DNS`/`Netlogon`/`kdc`, zona integrada ao AD, registros SRV (`_ldap`/`_kerberos`) e snapshot a frio `post-dcpromo-clean` — detalhes em [`docs/ad-deployment.md`](docs/ad-deployment.md).
-- [ ] **M2 (Etapa 2) — Ingresso de Estação e Autenticação:** Ingresso do `CLIENT01` em `corp.lab`, validação do perfil de firewall `Domain`, conta de usuário de teste, inspeção Kerberos (`klist`) e eventos de logon (`4624`, `4768`, `4769`).
-- [ ] **M2 (Etapa 3) — Estrutura de Governança no AD:** Desenho de OUs, delegação de menor privilégio para Help Desk e aplicação do modelo **AGDLP**.
+- [x] **Etapa 1 — Promoção do `DC01`:** Instalação do AD DS via `DISM`, promoção da floresta/domínio `corp.lab` (`CORP`) com DNS integrado, validação de `NTDS`/`DNS`/`Netlogon`/`kdc`, zona integrada ao AD, registros SRV (`_ldap`/`_kerberos`) e snapshot a frio `post-dcpromo-clean` — detalhes em [`docs/ad-deployment.md`](docs/ad-deployment.md).
+- [ ] **Etapa 2 — Ingresso de Estação e Autenticação:** Ingresso do `CLIENT01` em `corp.lab`, validação do perfil de firewall `Domain`, conta de usuário de teste, inspeção Kerberos (`klist`) e eventos de logon (`4624`, `4768`, `4769`).
+- [ ] **Etapa 3 — Estrutura de Governança no AD:** Desenho de OUs, delegação de menor privilégio para Help Desk e aplicação do modelo **AGDLP**.
+
+## Roadmap do Projeto
+
+- **M0 — Infraestrutura Base (Concluído):** VirtualBox, Vagrant, rede isolada `10.10.10.0/24`, higiene de segredos e versionamento Git.
+- **M1 — Fundamentos IAM e Ciclo de Vida (Concluído):** Pilares AuthN/AuthZ/Accounting, ciclo JML (Joiner, Mover, Leaver), RBAC, princípio do menor privilégio e governança de acessos.
+- **M2 — Active Directory e Domínio `corp.lab` (Em andamento):** Promoção do `DC01`, ingresso do `CLIENT01` no domínio, OUs, grupos (modelo AGDLP) e GPOs.
+- **M3 — Automação IAM com PowerShell:** Scripts de provisionamento, auditoria de contas e relatórios de acesso.
+- **M4 — Identidade Híbrida e Microsoft Entra ID:** Conceitos de sincronização, MFA, Acesso Condicional e governança em nuvem.
