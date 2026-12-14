@@ -1,101 +1,113 @@
-# WinRM Remote Management Validation
+# Configuração de WinRM e Gerenciamento Remoto (Baseline M0)
 
-**Lab date:** 2026-11-23  
-**Status:** Validated from Windows 11 host to Windows Server 2025 guest
+Este documento registra o **baseline de gerenciamento remoto do marco M0** do `enterprise-iam-lab`, responsável por conectar o host **Windows 11 (Host)** ao guest **Windows Server 2025** por meio de **VirtualBox NAT Loopback** e **WinRM**, viabilizando orquestração reproduzível via **Vagrant**.
 
-## Goal
+---
 
-Confirm remote administration between a Windows 11 host and a Windows Server 2025 lab VM using VirtualBox NAT, WinRM and PowerShell. This is **infrastructure groundwork for IAM**, not an Active Directory deployment.
+## 1. Visão Geral do Baseline M0
 
-## Verified environment
+O objetivo do M0 foi estabelecer uma camada de automação remota limpa, reproduzível e segura para o laboratório antes dos estudos de fundamentos IAM (M1) e da implantação do Active Directory e controles de governança (M2):
 
-| Component | Verified result |
-|---|---|
-| Host | Windows 11 (AK1RA) |
-| Guest | Windows Server 2025 Standard Evaluation |
-| Virtualization | VirtualBox NAT |
-| WinRM service | Running / Automatic |
-| WinRM listener | HTTP TCP 5985, enabled |
-| Guest network profile | Public |
-| Firewall rule | Public WinRM inbound allowed; remote scope LocalSubnet |
-| Authentication | Negotiate and Kerberos enabled; Basic disabled |
-| Message protection | AllowUnencrypted = false |
-| NAT forwarding | Host loopback 127.0.0.1:55985 to guest TCP 5985 |
-| WS-Man connectivity | Successful from host |
-| Authenticated command execution | Successful from host |
+- **Host:** Windows 11 (Host) com VirtualBox `7.2.22` e Vagrant `2.4.9`.
+- **Guest Base:** Windows Server 2025 Standard Eval (build `26100`), generalizado com Sysprep e empacotado como box imutável `iam/windows-server-2025-base`.
+- **Canal de Automação:** WinRM sobre encaminhamento de porta NAT restrito ao loopback do host (`127.0.0.1:55985 -> 5985`).
+- **Autenticação e Proteção de Mensagem:** protocolo `:negotiate`, autenticação `Basic` desabilitada e `AllowUnencrypted = false`.
 
-Machine-generated hostname and full administrative principal are intentionally omitted from this public document.
+---
 
-## Diagnostics performed inside the guest
+## 2. Topologia do Canal WinRM
 
-Run these read-only commands in an elevated PowerShell session inside Windows Server:
+```mermaid
+flowchart LR
+    Host["Windows 11 (Host) - Vagrant / PowerShell"]
+    NAT["VirtualBox NAT Loopback - 127.0.0.1:55985 -> 5985"]
+    Guest["Windows Server 2025 Guest - WinRM :negotiate"]
 
-~~~powershell
-Get-Service WinRM | Select-Object Name, Status, StartType
-Test-WSMan localhost
-winrm enumerate winrm/config/listener
-Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory
-Get-NetFirewallRule -Name 'WINRM*' | Select-Object Name, Enabled, Profile, Direction, Action
-Get-NetFirewallRule -Name 'WINRM-HTTP-In-TCP-PUBLIC' | Get-NetFirewallAddressFilter | Select-Object LocalAddress, RemoteAddress
-winrm get winrm/config/service/auth
-winrm get winrm/config/service
-Get-LocalUser | Select-Object Name, Enabled, PasswordRequired
-~~~
+    Host -->|"HTTP + Negotiate (Criptografia de Mensagem)"| NAT
+    NAT -->|"Porta 5985 interna"| Guest
+```
 
-The service, listeners, firewall rule, message protection and authentication settings were inspected and recorded. An authenticated Invoke-Command also succeeded from within the guest.
+A vinculação explícita ao endereço `127.0.0.1` garante que a porta de gerenciamento `55985` aceite conexões **somente a partir do próprio host**, sem exposição na rede local (LAN).
 
-## Host-to-guest connectivity
+---
 
-On the Windows 11 **host**, a VirtualBox NAT rule was created to bind the forwarded port to **host loopback only**. This snippet is illustrative; replace the VM name and do not add a duplicate rule if it already exists:
+## 3. Configuração de Referência (Guest e VirtualBox)
 
-~~~powershell
-& 'D:\Aplicativos\VirtualBox\VBoxManage.exe' controlvm '<VM_NAME>' natpf1 'winrm,tcp,127.0.0.1,55985,,5985'
-& 'D:\Aplicativos\VirtualBox\VBoxManage.exe' showvminfo '<VM_NAME>' --machinereadable | Select-String 'Forwarding|natpf'
-Test-NetConnection -ComputerName 127.0.0.1 -Port 55985
-Test-WSMan -ComputerName 127.0.0.1 -Port 55985
-~~~
+### 3.1 Preparação do Serviço WinRM no Guest (Windows Server 2025)
 
-**Observed:** the NAT rule was visible, TcpTestSucceeded was True, and the guest WS-Man service responded through the forwarded endpoint.
+Na imagem base, o serviço WinRM é configurado para aceitar autenticação Negotiate e rejeitar tráfego não criptografado e autenticação básica:
 
-## Explicit authentication and remote execution
+```powershell
+# Habilitar WinRM e definir inicialização automática
+Enable-PSRemoting -Force
+Set-Service -Name WinRM -StartupType Automatic
 
-The following **host-side** tests were completed successfully. Credentials were supplied through a secure prompt; they were not placed in source files:
+# Reforçar parâmetros de serviço (Basic desabilitado e sem tráfego não criptografado)
+winrm set winrm/config/service/auth '@{Basic="false";Negotiate="true"}'
+winrm set winrm/config/service '@{AllowUnencrypted="false"}'
+```
 
-~~~powershell
-$cred = Get-Credential -Message 'Enter your lab Windows Server credentials'
-Test-WSMan -ComputerName 127.0.0.1 -Port 55985 -Authentication Negotiate -Credential $cred
-Invoke-Command -ComputerName 127.0.0.1 -Port 55985 -Authentication Negotiate -Credential $cred -ScriptBlock {
-    hostname
-    whoami
-}
-~~~
+No Firewall do Windows do guest, o tráfego de entrada na porta TCP `5985` é permitido para o perfil de gerenciamento utilizado pela interface NAT do VirtualBox.
 
-**Observed:** the remote hostname and authenticated local administrator identity were returned. Their actual values are intentionally redacted here.
+### 3.2 Encaminhamento de Porta NAT no VirtualBox
 
-A repeatable, privacy-aware demonstration script is available at [scripts/demo-winrm.ps1](../scripts/demo-winrm.ps1).
+O mapeamento de loopback pode ser gerenciado pelo `Vagrantfile` ou verificado/configurado diretamente via CLI do VirtualBox (`VBoxManage.exe`):
 
-## Security decisions
+```powershell
+# Exemplo de referência usando VBoxManage.exe no PATH (ou <caminho-do-VirtualBox>\VBoxManage.exe)
+VBoxManage.exe modifyvm "IAM-DC01" --natpf1 "winrm,tcp,127.0.0.1,55985,,5985"
+```
 
-- Keep Basic authentication disabled and AllowUnencrypted set to false.
-- Preserve Windows Firewall and the host's security protections.
-- The test used WinRM **HTTP** with Negotiate. Message-level protection is not equivalent to HTTPS/TLS.
-- The host forwarding endpoint was bound to 127.0.0.1, not to all host network interfaces.
-- The test environment is privately owned; no production or external systems were accessed.
-- Do not publish administrative identifiers, credentials, VM images or unredacted screenshots.
-- **Credential follow-up pending:** a credential-like value appeared in the terminal during the study session. Any affected password must be rotated before VM packaging. Rotation has not yet been confirmed.
+---
 
-## Next steps
+## 4. Integração com Vagrant e Validação
 
-- [x] Diagnose WinRM service, listener, firewall and authentication
-- [x] Verify guest-local authenticated execution
-- [x] Set up loopback-bound NAT forwarding
-- [x] Verify TCP and WS-Man from Windows 11 host
-- [x] Verify authenticated Negotiate and remote PowerShell execution
-- [x] Confirm VirtualBox Guest Additions service Running/Automatic
-- [ ] Verify Guest Additions version
-- [ ] Confirm password rotation / secret hygiene
-- [ ] Prepare secure Vagrant communicator configuration
-- [ ] Package a local-only Windows Server base box
-- [ ] Validate first Vagrant-managed deployment
+A integração com o Vagrant utiliza o [`../Vagrantfile`](../Vagrantfile) na raiz do repositório, configurando:
 
-**Boundary:** A Windows Server remote administration channel is operational; AD DS, DC01, CLIENT01 and Vagrant provisioning remain unimplemented.
+- `config.vm.communicator = "winrm"`
+- `config.winrm.transport = :negotiate`
+- `config.winrm.guest_port = 5985` e `config.vm.network "forwarded_port", guest: 5985, host: 55985, host_ip: "127.0.0.1", id: "winrm", auto_correct: false`
+- Credencial injetada em tempo de execução por meio da variável de ambiente `IAM_WINRM_PASSWORD`, sem valores fixos em código.
+
+### Execução de Verificação no Host
+
+Antes de executar comandos Vagrant ou o script de validação [`../scripts/demo-winrm.ps1`](../scripts/demo-winrm.ps1), a senha da sessão é definida apenas na memória do shell atual:
+
+```powershell
+$env:IAM_WINRM_PASSWORD = "<sua-senha-de-laboratorio>"
+vagrant status
+```
+
+O script [`../scripts/demo-winrm.ps1`](../scripts/demo-winrm.ps1) fornece um exemplo reproduzível de execução remota validando conectividade e resposta do guest via WinRM.
+
+---
+
+## 5. Controles de Segurança e Higiene de Credenciais
+
+As práticas abaixo governam o uso do canal WinRM neste repositório:
+
+1. **Zero segredos em código:** a senha administrativa nunca é gravada no `Vagrantfile`, em scripts PowerShell ou na documentação; a injeção ocorre exclusivamente pela variável de ambiente `IAM_WINRM_PASSWORD` em tempo de execução.
+2. **Imagem base pós-Sysprep:** a box `iam/windows-server-2025-base` passa por Sysprep antes do empacotamento, assegurando identidade limpa (SID único) e ausência de resíduos de sessão em novas VMs.
+3. **Isolamento por loopback:** o encaminhamento NAT está vinculado exclusivamente a `127.0.0.1:55985`, impedindo acesso externo a partir de outros dispositivos da rede.
+4. **Limitação consciente de transporte (Lab vs. Produção):** o uso de WinRM sobre HTTP (`5985`) com `:negotiate` e `AllowUnencrypted = false` aplica criptografia de payload no nível da mensagem (via Negotiate/Kerberos/NTLM), porém é uma escolha pragmática **restrita a laboratório local isolado**. Em ambientes corporativos de produção, recomenda-se **WinRM sobre HTTPS/TLS (`5986`)** respaldado por PKI interna e certificados confiáveis.
+
+---
+
+## 6. Checklist de Validação M0 (Concluído)
+
+- [x] Imagem base Windows Server 2025 preparada com Sysprep e snapshot `pre-packaging-clean`
+- [x] Box Vagrant `iam/windows-server-2025-base` empacotada e validada
+- [x] Serviço WinRM habilitado no guest com `Negotiate = true`, `Basic = false` e `AllowUnencrypted = false`
+- [x] Port forwarding NAT restrito ao loopback do host (`127.0.0.1:55985 -> 5985`)
+- [x] Injeção de credencial via `IAM_WINRM_PASSWORD` sem exposição de segredos no repositório
+- [x] Conectividade e execução remota validadas via Vagrant e [`../scripts/demo-winrm.ps1`](../scripts/demo-winrm.ps1)
+
+---
+
+## Documentos e Scripts Relacionados
+
+- [`../README.md`](../README.md) — Visão geral do projeto e status dos marcos
+- [`../Vagrantfile`](../Vagrantfile) — Definição do provedor VirtualBox e comunicador WinRM
+- [`../scripts/demo-winrm.ps1`](../scripts/demo-winrm.ps1) — Script de demonstração e validação de acesso remoto WinRM
+- [`architecture.md`](architecture.md) — Arquitetura atual do laboratório (`DC01`, `CLIENT01` e `iam-corp-net`)
+- [`ad-deployment.md`](ad-deployment.md) — Promoção do domínio `corp.lab` e ingresso de estação

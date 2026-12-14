@@ -1,91 +1,111 @@
-# Arquitetura do Laboratório — Enterprise IAM Lab (`corp.lab`)
+# Arquitetura do Laboratório — Enterprise IAM Lab
 
-Este documento descreve a topologia de rede, o inventário de máquinas virtuais, a camada de identidade do domínio **`corp.lab`** e os controles de segurança aplicados ao laboratório prático de **Identity and Access Management (IAM)**.
-
----
-
-## 1. Visão Geral da Topologia
-
-O ambiente simula uma infraestrutura corporativa on-premises isolada no **VirtualBox (`7.2.22`)**, com provisionamento automatizado do servidor via **Vagrant (`2.4.9`)** e estação cliente dedicada para testes de autenticação, autorização e auditoria.
-
-A arquitetura separa explicitamente o plano de gerenciamento do host do tráfego corporativo de identidade:
-
-- **Rede de Gerenciamento (NAT — `Ethernet` no `DC01`):** usada exclusivamente pelo Vagrant/WinRM com _port forwarding_ restrito ao loopback do host (`127.0.0.1:55985` para `5985`), sem expor o controlador de domínio à rede local ou à internet.
-- **Rede Corporativa Isolada (`iam-corp-net` — `10.10.10.0/24`):** rede interna do VirtualBox sem modo _Bridge_, dedicada ao tráfego de Active Directory (LDAP, Kerberos, DNS, SMB e GPOs) entre o `DC01` e as estações de trabalho.
+Este documento descreve a arquitetura técnica atual e verificada do **Enterprise IAM Lab** (`corp.lab`), incluindo plataforma de virtualização, topologia de rede isolada, inventário de máquinas virtuais, serviços críticos de diretório, endurecimento de DNS, controles de segurança e roadmap de evolução.
 
 ---
 
-## 2. Inventário de Máquinas Virtuais e Rede
+## 1. Plataforma e Topologia de Rede
 
-| VM (VirtualBox)   | Hostname   | Sistema Operacional                               | Recursos                        | Interfaces e Endereçamento IPv4                                                                              | DNS Client                              | Domínio / Papel Atual                                                             | Snapshot Baseline             |
-| ----------------- | ---------- | ------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------- |
-| `IAM-WS2025-BASE` | —          | Windows Server 2025 Standard Eval (build `26100`) | 2 vCPU / 4 GB RAM               | NAT (desligada)                                                                                              | —                                       | VM-base Sysprep empacotada como box `iam/windows-server-2025-base` (**imutável**) | `pre-packaging-clean`         |
-| `IAM-DC01`        | `DC01`     | Windows Server 2025 Standard Eval (build `26100`) | 2 vCPU / 4 GB RAM               | `Ethernet`: NAT (`127.0.0.1:55985 -> 5985` WinRM); `Ethernet 2`: `iam-corp-net` (`10.10.10.10/24`, `Manual`) | `127.0.0.1` (`Ethernet` e `Ethernet 2`) | **`corp.lab` (`CORP`)** — Primeiro Domain Controller com AD DS e DNS integrado    | `post-dcpromo-clean` (a frio) |
-| `IAM-CLIENT01`    | `CLIENT01` | Windows 11 Enterprise Eval 64-bit (`en-us`)       | 2 vCPU / 4 GB RAM / 50 GB (EFI) | `Ethernet`: `iam-corp-net` (`10.10.10.20/24`, `Manual`)                                                      | `10.10.10.10`                           | `WORKGROUP` — Estação de trabalho pronta para ingresso em `corp.lab`              | `clean-pre-domain`            |
+O ambiente executa localmente sobre **VirtualBox `7.2.22`** com orquestração e gerenciamento remoto via **Vagrant `2.4.9`** a partir de um host Windows 11. O tráfego corporativo de Active Directory permanece segregado em uma rede interna isolada (`iam-corp-net`, sub-rede `10.10.10.0/24`), enquanto o gerenciamento remoto do host para o Domain Controller utiliza exclusivamente encaminhamento NAT vinculado ao loopback (`127.0.0.1:55985 -> 5985`).
 
-### Conectividade Validada na Rede Interna
+```mermaid
+flowchart LR
+    Host["Host Windows 11 - Vagrant 2.4.9 / VirtualBox 7.2.22"]
+    DC01["IAM-DC01 (DC01) - Windows Server 2025 - AD DS + DNS corp.lab - 10.10.10.10/24"]
+    Net["Rede Interna Isolada: iam-corp-net (10.10.10.0/24)"]
+    Client["IAM-CLIENT01 (CLIENT01) - Windows 11 Enterprise - Ingressada em corp.lab - 10.10.10.20/24"]
 
-- Comunicação confirmada entre `CLIENT01` (`10.10.10.20`) e `DC01` (`10.10.10.10`) dentro da rede isolada `iam-corp-net` (`Test-NetConnection -ComputerName 10.10.10.10 -Port 5985` retornando `TcpTestSucceeded: True`).
+    Host -->|"WinRM NAT Loopback 127.0.0.1:55985 -> 5985"| DC01
+    DC01 <-->|"DNS / LDAP / Kerberos / SMB"| Net
+    Net <-->|"Domain Join / Auth / GPO"| Client
+```
+
+### Segmentos de Rede
+
+| Rede / Interface | Tipo | Endereçamento | Finalidade |
+|---|---|---|---|
+| `Ethernet` (`IAM-DC01`) | NAT (VirtualBox) com Port Forwarding | Loopback `127.0.0.1:55985 -> 5985` | Gerenciamento remoto WinRM restrito ao host (sem exposição na LAN) |
+| `iam-corp-net` | Internal Network (VirtualBox) | `10.10.10.0/24` | Rede corporativa isolada para tráfego AD DS, DNS, Kerberos, LDAP, SMB e Domain Join |
 
 ---
 
-## 3. Camada de Identidade e DNS Integrado (`corp.lab`)
+## 2. Inventário de Máquinas Virtuais
 
-Com a promoção do `DC01` (documentada passo a passo em [`docs/ad-deployment.md`](ad-deployment.md)), a rede interna passou a operar com serviços centrais de diretório, autenticação Kerberos e resolução interna de nomes.
+| VM / Hostname | Sistema Operacional | Recursos Alocados | Rede & Endereçamento | Papel / Estado Atual | Snapshots de Referência |
+|---|---|---|---|---|---|
+| **`IAM-WS2025-BASE`** | Windows Server 2025 Standard Eval (build `26100`) | 2 vCPU / 4 GB RAM | NAT (build base) | Imagem base imutável pós-Sysprep empacotada como box Vagrant `iam/windows-server-2025-base` | `pre-packaging-clean` |
+| **`IAM-DC01`** (`DC01`) | Windows Server 2025 Standard Eval (build `26100`) | 2 vCPU / 4 GB RAM | `Ethernet`: NAT (`127.0.0.1:55985 -> 5985`)<br>`Ethernet 2`: `iam-corp-net` (`10.10.10.10/24`) | Domain Controller da floresta/domínio `corp.lab` (`CORP`) + DNS integrado ao AD (single-homed em `10.10.10.10`) | `post-dcpromo-clean` *(cold)* |
+| **`IAM-CLIENT01`** (`CLIENT01`) | Windows 11 Enterprise Eval 64-bit (`en-us`) | **1 vCPU**\* / 4 GB RAM / 50 GB EFI | `Ethernet`: `iam-corp-net` (`10.10.10.20/24`), DNS `10.10.10.10` | Estação ingressada em `corp.lab`, posicionada em `OU=Workstations,OU=Computers,OU=Corp,DC=corp,DC=lab`, perfil de rede `DomainAuthenticated` | `clean-pre-domain`, `post-domain-join-clean` |
 
-### Identidade do Domínio
+> \* **Nota de engenharia sobre `IAM-CLIENT01`:** a alocação foi ajustada de 2 vCPU para **1 vCPU** para contornar o travamento UEFI `DXE_AP` no VirtualBox 7.2 sob VBS/HVCI. O diagnóstico detalhado e a resolução estão documentados em [`ad-deployment.md`](ad-deployment.md).
 
-- **Floresta e Domínio Raiz (FQDN):** `corp.lab`
+---
+
+## 3. Identidade do Domínio e Serviços Críticos
+
+### Parâmetros de Diretório
+
+- **Floresta / Domínio FQDN:** `corp.lab`
 - **Nome NetBIOS:** `CORP`
-- **Conta Administrativa Inicial:** `CORP\Administrator`
-- **Roles e Ferramentas Instaladas no `DC01`:** `AD-Domain-Services`, `RSAT-AD-PowerShell`, `GPMC` e `DNS`
+- **Controlador de Domínio:** `DC01.corp.lab` (`10.10.10.10`)
+- **Estação Membro:** `CLIENT01.corp.lab` (`10.10.10.20`)
+- **Raiz de OUs Corporativas:** `OU=Corp,DC=corp,DC=lab` (detalhada em [`ou-agdlp-delegation.md`](ou-agdlp-delegation.md))
 
-### Serviços Críticos Validados (`Running` / `Automatic`)
+### Serviços Críticos Monitorados no `DC01`
 
-| Serviço    | Função na Arquitetura IAM                                                                             |
-| ---------- | ----------------------------------------------------------------------------------------------------- |
-| `NTDS`     | Motor do banco de dados do Active Directory (`NTDS.dit`) e atendimento a consultas LDAP.              |
-| `kdc`      | _Key Distribution Center_ — emissão de tickets Kerberos (`TGT` e `TGS`) para autenticação no domínio. |
-| `Netlogon` | Canal seguro de autenticação de máquinas/usuários e registro dinâmico dos registros SRV no DNS.       |
-| `DNS`      | Servidor DNS interno autoritativo para a zona `corp.lab` integrada ao Active Directory.               |
-
-### Zona DNS e Descoberta de Controlador (`DC Locator`)
-
-- **Zona Primária:** `corp.lab` (`ZoneType: Primary`, `IsDsIntegrated: True`).
-- **Registros SRV Validados:**
-  - `_ldap._tcp.dc._msdcs.corp.lab` -> `dc01.corp.lab` (porta `389`)
-  - `_kerberos._tcp.dc._msdcs.corp.lab` -> `dc01.corp.lab` (porta `88`)
-
-### Fluxo de Descoberta e Autenticação (`CLIENT01` para `DC01`)
-
-1. O `CLIENT01` (`10.10.10.20`) envia consultas DNS exclusivamente ao `DC01` (`10.10.10.10`), sem depender de servidores DNS públicos que não conhecem a zona interna `corp.lab`.
-2. Durante o ingresso no domínio ou logon de usuário, o mecanismo **DC Locator** consulta os registros SRV `_ldap` e `_kerberos` sob `_msdcs.corp.lab`.
-3. O DNS interno retorna o destino `dc01.corp.lab` e resolve o registro `A` para `10.10.10.10`.
-4. O cliente estabelece comunicação LDAP (`389`) e Kerberos (`88`) diretamente com o `DC01` dentro da rede `iam-corp-net`.
+| Serviço | Nome do Serviço | Responsabilidade |
+|---|---|---|
+| Active Directory Domain Services | `NTDS` | Banco de dados do diretório, autenticação, autorização e replicação |
+| Kerberos Key Distribution Center | `kdc` | Emissão de tickets TGT (`4768`) e TGS (`4769`) para autenticação no domínio |
+| Netlogon | `Netlogon` | Canal seguro entre máquinas membro e DC, registro de registros SRV do DC Locator |
+| DNS Server | `DNS` | Resolução de nomes da zona integrada ao AD `corp.lab` e descoberta de controladores de domínio |
 
 ---
 
-## 4. Controles de Segurança e Higiene Operacional
+## 4. Endurecimento de DNS (Single-Homed) e DC Locator
 
-- **Isolamento de superfície:** nenhum adaptador em modo _Bridge_; a rede `iam-corp-net` isola todo o tráfego de domínio e o WinRM fica restrito ao loopback `127.0.0.1` com autenticação `:negotiate` (detalhes em [`docs/winrm-setup.md`](winrm-setup.md)).
-- **Prevenção de conflito de SID:** a box `iam/windows-server-2025-base` foi preparada com **Sysprep** antes do empacotamento, preservando a `IAM-WS2025-BASE` intacta sob o snapshot `pre-packaging-clean`.
-- **Higiene de segredos:** credenciais WinRM são carregadas apenas em memória via variável de sessão (`IAM_WINRM_PASSWORD`) e removidas ao encerrar o laboratório; a senha **DSRM (_Directory Services Restore Mode_)** foi inserida apenas interativamente no console do `DC01` e nunca é registrada em arquivos ou código.
-- **Snapshots a frio em Domain Controller:** o snapshot `post-dcpromo-clean` da `IAM-DC01` foi criado somente com a VM desligada de forma controlada (`vagrant halt`), mitigando o risco de dessincronização do banco `NTDS.dit` (_USN rollback_).
-- **Proteção no controle de versão:** `.gitignore` bloqueia `.vagrant/`, imagens `.box`, discos virtuais, logs locais e possíveis arquivos de segredos.
+Como o `IAM-DC01` possui duas interfaces (`Ethernet` em NAT para WinRM e `Ethernet 2` em `iam-corp-net`), um Domain Controller *multi-homed* sem endurecimento pode registrar o endereço IP da interface NAT na zona DNS do Active Directory. Isso provoca respostas intermitentes ou inalcançáveis para estações situadas exclusivamente na rede interna `iam-corp-net`.
 
----
+### Hardening Aplicado no `DC01`
 
-## 5. Evolução Planejada da Arquitetura
-
-- **M2 (Próxima etapa):** ingresso do `CLIENT01` em `corp.lab`, transição do perfil de firewall para `Domain`, criação da estrutura de **OUs**, delegação de menor privilégio para Help Desk, grupos **AGDLP**, GPOs e auditoria de tickets Kerberos (`klist`) e eventos (`4624`, `4625`, `4768`, `4769`, `4740`).
-- **M3:** automação do ciclo de vida **JML (Joiner, Mover, Leaver)** e relatórios de auditoria via PowerShell contra o `DC01`.
-- **M4:** extensão conceitual e prática para arquitetura híbrida com **Microsoft Entra ID** (MFA, Conditional Access, PIM e governança cloud).
+- **Escuta restrita (Single-Homed DNS):** o serviço DNS escuta **exclusivamente** no endereço corporativo `10.10.10.10`.
+- **Registro DNS controlado:** o registro dinâmico de IP na zona do domínio é limitado à interface interna (`10.10.10.10`), eliminando a divulgação de endereços NAT na zona `corp.lab`.
+- **DC Locator íntegro:** os registros SRV críticos (`_ldap._tcp.dc._msdcs.corp.lab` e `_kerberos._tcp.dc._msdcs.corp.lab`) apontam de forma determinística para `DC01.corp.lab` (`10.10.10.10`), garantindo descoberta confiável do Domain Controller pelo `CLIENT01` e demais futuros membros.
 
 ---
 
-## 6. Documentos Relacionados
+## 5. Controles de Segurança e Higiene Operacional
 
-- [`README.md`](../README.md) — Visão geral do repositório, status do Projeto 1 e roadmap.
-- [`docs/winrm-setup.md`](winrm-setup.md) — Configuração segura de WinRM e gerenciamento via Vagrant.
-- [`docs/ad-deployment.md`](ad-deployment.md) — Registro completo da instalação do AD DS via DISM, promoção do `DC01`, validação SRV e troubleshooting real.
-- [`scripts/demo-winrm.ps1`](../scripts/demo-winrm.ps1) — Script de validação remota via Vagrant/WinRM.
+1. **Snapshots a frio (*Cold Snapshots*):** snapshots do Domain Controller (`post-dcpromo-clean`) são capturados exclusivamente com a VM desligada, mitigando riscos de inconsistência de diretório (como *USN rollback*).
+2. **DSRM exclusivamente interativo:** a senha do *Directory Services Restore Mode* (DSRM) é informada somente de forma interativa durante a promoção, nunca persistida em scripts, arquivos de configuração ou histórico Git.
+3. **Higiene de credenciais e segredos:** nenhuma senha, hostname pessoal ou caminho local específico de máquina é versionado no repositório. A credencial de automação WinRM é injetada em tempo de execução via variável de ambiente (`IAM_WINRM_PASSWORD`).
+4. **Isolamento de rede e superfície mínima:** `iam-corp-net` não possui roteamento para a rede local; o port forwarding WinRM é restrito ao loopback `127.0.0.1:55985`, com autenticação `:negotiate`, Basic desabilitado e `AllowUnencrypted = false` (ver [`winrm-setup.md`](winrm-setup.md)).
+5. **Proteção de repositório (`.gitignore`):** artefatos transitórios de estado local (`.vagrant/`, boxes locais, logs e temporários) são explicitamente ignorados pelo controle de versão.
+
+---
+
+## 6. Evolução e Roadmap do Laboratório
+
+| Marco | Escopo Principal | Status |
+|---|---|---|
+| **M0 — Infraestrutura Base** | Imagem base Windows Server 2025 pós-Sysprep (`iam/windows-server-2025-base`), rede isolada (`10.10.10.0/24`), WinRM via NAT loopback e integração Vagrant | **Concluído** |
+| **M1 — Fundamentos IAM e Ciclo JML** | Pilares AuthN/AuthZ/Accounting, ciclo de vida Joiner/Mover/Leaver (JML), RBAC, menor privilégio e governança de acessos | **Concluído** |
+| **M2 — Projeto 1: Active Directory (`corp.lab`)** | Promoção do `DC01`, DNS single-homed (`10.10.10.10`), ingresso do `CLIENT01`, 10 OUs sob `OU=Corp`, RBAC AGDLP (`C:\Shares\Financeiro`), delegação `Reset Password` para `GG_HelpDesk` (testes positivo/negativo), Account Lockout Policy e auditoria (`4624`, `4625`, `4740`, `4768`, `4769`) | **Concluído** |
+| **M3 — Automação IAM de Ciclo de Vida (JML)** | Scripts PowerShell para Joiners, Movers e Leavers, provisão padronizada e relatórios de revisão de acessos | **Próximo** |
+| **M4 — Identidade Híbrida (Entra ID)** | Integração híbrida com Microsoft Entra ID, sincronização de identidades e governança em nuvem | **Planejado** |
+
+---
+
+## Documentos e Scripts Relacionados
+
+### Documentação
+- [`../README.md`](../README.md) — Visão geral executiva do repositório
+- [`winrm-setup.md`](winrm-setup.md) — Baseline M0 de gerenciamento remoto WinRM e NAT loopback
+- [`ad-deployment.md`](ad-deployment.md) — Implantação do AD DS (`DC01`), DNS hardening e ingresso do `CLIENT01`
+- [`ou-agdlp-delegation.md`](ou-agdlp-delegation.md) — Estrutura de 10 OUs, modelo AGDLP, delegação de Help Desk e Account Lockout
+
+### Scripts PowerShell
+- [`../scripts/demo-winrm.ps1`](../scripts/demo-winrm.ps1) — Validação de conectividade WinRM no baseline M0
+- [`../scripts/verify-domain-health.ps1`](../scripts/verify-domain-health.ps1) — Verificação de saúde do domínio, serviços críticos e DNS/DC Locator
+- [`../scripts/setup-ou-agdlp.ps1`](../scripts/setup-ou-agdlp.ps1) — Referência reutilizável para criação da árvore de OUs e grupos AGDLP
+- [`../scripts/audit-ad-security.ps1`](../scripts/audit-ad-security.ps1) — Auditoria de política de lockout, contas bloqueadas e Event IDs de segurança (`4624`, `4625`, `4740`, `4768`, `4769`)
